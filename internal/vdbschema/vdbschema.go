@@ -21,10 +21,11 @@ import (
 //go:embed tables.sql
 var tablesSQL string
 
-// Tables returns the CREATE TABLE statements of the vdb schema.
-func Tables() []string {
+// Tables returns the CREATE TABLE statements of the vdb schema, for a server
+// whose VDB storage engine is engine.
+func Tables(engine string) []string {
 	var out []string
-	for _, s := range strings.Split(tablesSQL, ";\n") {
+	for _, s := range strings.Split(strings.ReplaceAll(tablesSQL, "{{engine}}", engine), ";\n") {
 		if s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), ";")); s != "" {
 			out = append(out, s)
 		}

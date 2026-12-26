@@ -37,6 +37,9 @@ func EngineClauses(p *sqlparser.Parser, sql string) []Range {
 		return nil
 	}
 	i++
+	if word(i) == "OR" && word(i+1) == "REPLACE" {
+		i += 2
+	}
 	if word(i) == "TEMPORARY" {
 		return nil
 	}
