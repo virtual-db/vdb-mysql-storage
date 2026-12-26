@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/virtual-db/vdb-mysql-storage/mysqldef"
+	"github.com/virtual-db/vdb-mysql-storage/protocol"
 	"io"
 	"strconv"
 	"sync"
@@ -535,6 +536,11 @@ func (s *snapshot) Lookup(t core.TableID, idx core.IndexID, keys []core.Key, col
 		icols = ix.Columns
 	} else {
 		icols = identityCols(d)
+	}
+	if s.a.dialect != nil {
+		if c := s.a.dialect.Lookup(d, idx, protocol.LockMode_LOCK_NONE).Columns; c != nil {
+			icols = c
+		}
 	}
 	vals := make([][]core.Value, len(keys))
 	for i, k := range keys {

@@ -61,6 +61,7 @@ type Settings struct {
 
 // Dialect is what differs between databases where rows are served.
 type Dialect interface {
+	Statements
 	// SessionParams are the Source connection's session settings beyond the
 	// common ones.
 	SessionParams(s SourceSettings) map[string]string
@@ -143,7 +144,7 @@ func (s *Storage) Connect(ctx context.Context) error {
 	})
 	s.handler = engine.New(s.host, s.locks, s.stats, s.proven, engine.Config{BatchRows: c.BatchRows, BatchBytes: c.BatchBytes,
 		InsertBatch: s.cfg.InsertBatch, WriteBatch: s.cfg.WriteBatch, AutoIncrementGap: s.cfg.AutoIncrementGap,
-		StatementStarted: s.src.StatementStarted, ConnectionEnded: s.src.ConnectionEnded, ForeignKeyAction: s.dialect.ForeignKeyAction})
+		StatementStarted: s.src.StatementStarted, ConnectionEnded: s.src.ConnectionEnded, ForeignKeyAction: s.dialect.ForeignKeyAction, Statements: s.dialect})
 	return nil
 }
 

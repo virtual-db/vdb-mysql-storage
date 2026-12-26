@@ -6,6 +6,7 @@ package engine
 
 import (
 	"context"
+	"github.com/virtual-db/vdb-mysql-storage/internal/statements"
 	"io"
 	"strconv"
 	"strings"
@@ -44,6 +45,8 @@ type Config struct {
 	// ON UPDATE.
 	ForeignKeyAction func(mysqldef.FKAction) string
 	ConnectionEnded  func(conn uint64)
+	// Statements is the engine's answers about DDL and lookups.
+	Statements statements.Statements
 }
 
 // SessionStats are one session's counters for vdb.sessions.
@@ -526,6 +529,11 @@ func (c *conn) handle(op protocol.Op, body []byte) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if d, ok := c.h.api.Catalog().Table(core.TableID(m.Table)); ok {
+			if err := c.beforeDDL(statements.Truncate, &d, nil); err != nil {
+				return nil, err
+			}
+		}
 		return &protocol.Empty{}, s.Truncate(core.TableID(m.Table))
 	case protocol.OpDeleteAll:
 		m, err := decode[protocol.DeleteAll](body)
@@ -761,7 +769,19 @@ func (c *conn) lookup(m *protocol.Lookup) (*framed, error) {
 	for i, k := range m.Keys {
 		keys[i] = toKey(k)
 	}
-	cur, err := s.Lookup(core.TableID(m.Table), core.IndexID(m.Index), keys, toCols(m.Columns), c.readLocks(s, c.iso.ReadLock(m.Facts), core.TableID(m.Table), core.IndexID(m.Index), toCols(m.Columns), false))
+	t, idx, mode := core.TableID(m.Table), core.IndexID(m.Index), c.iso.ReadLock(m.Facts)
+	if d, ok := c.h.api.Catalog().Table(t); ok && c.h.cfg.Statements != nil {
+		plan := c.h.cfg.Statements.Lookup(&d, idx, mode)
+		mode = plan.Lock
+		if plan.LockKeys {
+			for _, k := range keys {
+				if err := c.lock(s, innodb.UniqueKey(t, idx, k.Image), innodb.RecordX); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	cur, err := s.Lookup(t, idx, keys, toCols(m.Columns), c.readLocks(s, mode, t, idx, toCols(m.Columns), false))
 	if err != nil {
 		return nil, err
 	}

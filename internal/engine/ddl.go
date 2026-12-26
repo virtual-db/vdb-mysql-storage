@@ -6,6 +6,8 @@
 package engine
 
 import (
+	"github.com/virtual-db/vdb-mysql-storage/internal/fk"
+	"github.com/virtual-db/vdb-mysql-storage/internal/statements"
 	"github.com/virtual-db/vdb-mysql-storage/mysqldef"
 	"strings"
 
@@ -167,6 +169,9 @@ func (c *conn) catalog(m *protocol.Catalog) (proto.Message, error) {
 				def.Columns[i].Fetch = core.FromSource
 			}
 		}
+		if err := c.beforeDDL(statements.Create, nil, &def); err != nil {
+			return nil, err
+		}
 		ch := core.CatalogChange{Kind: core.CreateTable, Table: def}
 		var id core.TableID
 		if c.control {
@@ -194,6 +199,11 @@ func (c *conn) catalog(m *protocol.Catalog) (proto.Message, error) {
 			// dropped it. The poller keeps the catalog itself.
 			return &protocol.CatalogReply{Table: uint32(id)}, nil
 		}
+		if d, ok := cat.Table(id); ok {
+			if err := c.beforeDDL(statements.Drop, &d, nil); err != nil {
+				return nil, err
+			}
+		}
 		ch := core.CatalogChange{Kind: core.DropTable, ID: id}
 		if c.control {
 			_, err = s.ApplySourceDDL(ch)
@@ -215,6 +225,13 @@ func (c *conn) catalog(m *protocol.Catalog) (proto.Message, error) {
 			tab.Definition = m.Table.Definition
 			ch.Table.Engine = mysqldef.Encode(tab)
 		}
+		if d, ok := cat.Table(id); ok {
+			next := d
+			next.Namespace, next.Name = ch.NewNamespace, ch.NewName
+			if err := c.beforeDDL(statements.Rename, &d, &next); err != nil {
+				return nil, err
+			}
+		}
 		if c.control {
 			_, err = s.ApplySourceDDL(ch)
 		} else {
@@ -223,6 +240,24 @@ func (c *conn) catalog(m *protocol.Catalog) (proto.Message, error) {
 		return &protocol.CatalogReply{Table: uint32(id)}, err
 	}
 	return nil, &protoErr{msg: "unknown catalog kind"}
+}
+
+// beforeDDL asks the engine about a client's change; VDB's own changes on the
+// control connection are not asked about.
+func (c *conn) beforeDDL(kind statements.DDLKind, old, next *core.TableDef) error {
+	if c.control || c.h.cfg.Statements == nil {
+		return nil
+	}
+	return c.h.cfg.Statements.BeforeDDL(statements.DDL{Kind: kind, Old: old, New: next, ForeignKeyChecks: c.fkChecks}, tables{c.h.api.Catalog()})
+}
+
+// tables is the catalog as the engine reads it.
+type tables struct{ cat core.Catalog }
+
+func (t tables) Table(id core.TableID) (core.TableDef, bool) { return t.cat.Table(id) }
+
+func (t tables) Referencing(d *core.TableDef) []statements.Reference {
+	return fk.Referencing(t.cat.Tables(), d)
 }
 
 var localKinds = map[protocol.AlterKind]core.LocalChangeKind{
@@ -265,6 +300,9 @@ func (c *conn) alter(m *protocol.Alter) (proto.Message, error) {
 		keepFetch(&old, &def, c.control)
 		def.Source = old.Source
 		markLocalIndexes(&old, &def, !c.control && old.Kind == core.Mirrored)
+	}
+	if err := c.beforeDDL(statements.Alter, &old, &def); err != nil {
+		return nil, err
 	}
 	ch := core.CatalogChange{Kind: core.AlterTable, ID: old.ID, Table: def}
 	if len(m.Kinds) > 0 {

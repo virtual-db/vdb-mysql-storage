@@ -8,6 +8,7 @@ package fk
 
 import (
 	"bytes"
+	"github.com/virtual-db/vdb-mysql-storage/internal/statements"
 	"io"
 	"strings"
 
@@ -184,10 +185,19 @@ func SelfReferencing(d *core.TableDef) bool {
 
 func (c *Checker) children(parent *core.TableDef) []childFK {
 	var out []childFK
-	for _, t := range c.API.Catalog().Tables() {
+	for _, r := range Referencing(c.API.Catalog().Tables(), parent) {
+		out = append(out, childFK{child: r.Table, fk: r.ForeignKey})
+	}
+	return out
+}
+
+// Referencing returns the foreign keys among tables that point at parent.
+func Referencing(tables []core.TableDef, parent *core.TableDef) []statements.Reference {
+	var out []statements.Reference
+	for _, t := range tables {
 		for _, f := range mysqldef.Tab(&t).ForeignKeys {
 			if references(f, parent) {
-				out = append(out, childFK{child: t, fk: f})
+				out = append(out, statements.Reference{Table: t, ForeignKey: f})
 			}
 		}
 	}

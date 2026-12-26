@@ -21,6 +21,8 @@ import (
 
 	"github.com/virtual-db/vdb-mysql-storage/internal/settings"
 	"github.com/virtual-db/vdb-mysql-storage/internal/sourcetls"
+	"github.com/virtual-db/vdb-mysql-storage/internal/statements"
+	"github.com/virtual-db/vdb-mysql-storage/protocol"
 )
 
 var log = logx.Pkg("source")
@@ -64,6 +66,8 @@ type Dialect interface {
 	SessionParams(s settings.Source) map[string]string
 	// ExplainRows reads the row estimate of an EXPLAIN FORMAT=JSON document.
 	ExplainRows(doc []byte) (uint64, error)
+	// Lookup says which columns a lookup's keys are for.
+	Lookup(t *core.TableDef, index core.IndexID, lock protocol.LockMode) statements.Lookup
 }
 
 // SetDialect sets the engine's answers. Without one, no extra session setting
