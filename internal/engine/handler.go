@@ -189,25 +189,27 @@ func (e *protoErr) Error() string { return e.msg }
 
 // conn is one data connection.
 type conn struct {
-	h        *Handler
-	pc       *protocol.Conn
-	id       uint64
-	account  string
-	control  bool
-	sess     core.Session
-	scans    map[uint32]*scan
-	nextID   uint32
-	seen     map[core.TableID]uint64
-	lookups  map[string]*lookupState // open lookup cursors by continuation
-	lookupN  uint64
-	noBKA    atomic.Int64
-	since    time.Time
-	ctx      core.StmtContext
-	iso      innodb.Isolation
-	fkChecks bool
-	stmtMark lock.Mark
-	lockWait time.Duration // the statement's innodb_lock_wait_timeout
-	waited   bool
+	h       *Handler
+	pc      *protocol.Conn
+	id      uint64
+	account string
+	control bool
+	sess    core.Session
+	scans   map[uint32]*scan
+	nextID  uint32
+	seen    map[core.TableID]uint64
+	// refusedRename is "database.table" of the last rename BeforeDDL refused.
+	refusedRename string
+	lookups       map[string]*lookupState // open lookup cursors by continuation
+	lookupN       uint64
+	noBKA         atomic.Int64
+	since         time.Time
+	ctx           core.StmtContext
+	iso           innodb.Isolation
+	fkChecks      bool
+	stmtMark      lock.Mark
+	lockWait      time.Duration // the statement's innodb_lock_wait_timeout
+	waited        bool
 	// newLocks holds, for the current request, the rows whose record lock a
 	// locking read newly created, by lock key, with the read's mode; the
 	// replies mark those refs (RowRef.new_lock) so vdb.so sends Unlock only
@@ -601,7 +603,7 @@ func (c *conn) tableOpen(m *protocol.TableOpen) (proto.Message, error) {
 	rep := &protocol.TableOpenReply{Table: uint32(d.ID), Version: d.Version, Kind: kindOf(d.Kind),
 		ShadowCheck: d.Kind == core.Mirrored, Identity: uint32(d.Identity)}
 	for _, ix := range d.Indexes {
-		rep.Indexes = append(rep.Indexes, &protocol.IndexFlags{Id: uint32(ix.ID), Name: ix.Name, Ordered: ix.OrderProven, EqualityProven: ix.EqualityProven})
+		rep.Indexes = append(rep.Indexes, &protocol.IndexFlags{Id: uint32(ix.ID), Name: ix.Name, Ordered: ix.OrderProven, EqualityProven: ix.EqualityProven, Engine: mysqldef.Idx(&ix).Engine})
 	}
 	for _, col := range d.Columns {
 		rep.Fetch = append(rep.Fetch, fetchOf(col.Fetch))
@@ -609,6 +611,9 @@ func (c *conn) tableOpen(m *protocol.TableOpen) (proto.Message, error) {
 	if c.h.cfg.WriteBatch > 0 {
 		rep.BatchRows = uint32(c.h.cfg.WriteBatch)
 		rep.BatchUpdate, rep.BatchDelete = c.batchable(&d)
+	}
+	if c.h.cfg.Statements != nil {
+		rep.Engine = c.h.cfg.Statements.TableData(&d)
 	}
 	c.seen[d.ID] = d.Version
 	return rep, nil

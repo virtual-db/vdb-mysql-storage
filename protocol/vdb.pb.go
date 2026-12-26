@@ -3985,6 +3985,7 @@ type IndexDef struct {
 	PartLens          []uint32               `protobuf:"varint,5,rep,packed,name=part_lens,json=partLens,proto3" json:"part_lens,omitempty"`
 	Collations        []string               `protobuf:"bytes,6,rep,name=collations,proto3" json:"collations,omitempty"`
 	FulltextOrSpatial bool                   `protobuf:"varint,7,opt,name=fulltext_or_spatial,json=fulltextOrSpatial,proto3" json:"fulltext_or_spatial,omitempty"`
+	Engine            []byte                 `protobuf:"bytes,8,opt,name=engine,proto3" json:"engine,omitempty"` // as IndexFlags.engine; vdb.so sends it with the definition
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -4066,6 +4067,13 @@ func (x *IndexDef) GetFulltextOrSpatial() bool {
 		return x.FulltextOrSpatial
 	}
 	return false
+}
+
+func (x *IndexDef) GetEngine() []byte {
+	if x != nil {
+		return x.Engine
+	}
+	return nil
 }
 
 type ForeignKeyDef struct {
@@ -4267,6 +4275,7 @@ type Catalog struct {
 	TableId       uint32                 `protobuf:"varint,3,opt,name=table_id,json=tableId,proto3" json:"table_id,omitempty"` // drop, rename
 	NewDatabase   string                 `protobuf:"bytes,4,opt,name=new_database,json=newDatabase,proto3" json:"new_database,omitempty"`
 	NewName       string                 `protobuf:"bytes,5,opt,name=new_name,json=newName,proto3" json:"new_name,omitempty"`
+	WholeDatabase bool                   `protobuf:"varint,6,opt,name=whole_database,json=wholeDatabase,proto3" json:"whole_database,omitempty"` // a drop that is part of DROP DATABASE of table.database
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4334,6 +4343,13 @@ func (x *Catalog) GetNewName() string {
 		return x.NewName
 	}
 	return ""
+}
+
+func (x *Catalog) GetWholeDatabase() bool {
+	if x != nil {
+		return x.WholeDatabase
+	}
+	return false
 }
 
 type CatalogReply struct {
@@ -4945,7 +4961,7 @@ const file_vdb_proto_rawDesc = "" +
 	" \x01(\bR\n" +
 	"hasDefault\x12/\n" +
 	"\rdefault_value\x18\v \x01(\v2\n" +
-	".vdb.ValueR\fdefaultValue\"\xd7\x01\n" +
+	".vdb.ValueR\fdefaultValue\"\xef\x01\n" +
 	"\bIndexDef\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aprimary\x18\x02 \x01(\bR\aprimary\x12\x16\n" +
@@ -4955,7 +4971,8 @@ const file_vdb_proto_rawDesc = "" +
 	"\n" +
 	"collations\x18\x06 \x03(\tR\n" +
 	"collations\x12.\n" +
-	"\x13fulltext_or_spatial\x18\a \x01(\bR\x11fulltextOrSpatial\"\xff\x01\n" +
+	"\x13fulltext_or_spatial\x18\a \x01(\bR\x11fulltextOrSpatial\x12\x16\n" +
+	"\x06engine\x18\b \x01(\fR\x06engine\"\xff\x01\n" +
 	"\rForeignKeyDef\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\acolumns\x18\x02 \x03(\rR\acolumns\x12\x1b\n" +
@@ -4975,13 +4992,14 @@ const file_vdb_proto_rawDesc = "" +
 	"\acolumns\x18\x04 \x03(\v2\x0e.vdb.ColumnDefR\acolumns\x12'\n" +
 	"\aindexes\x18\x05 \x03(\v2\r.vdb.IndexDefR\aindexes\x125\n" +
 	"\fforeign_keys\x18\x06 \x03(\v2\x12.vdb.ForeignKeyDefR\vforeignKeys\x12\x1c\n" +
-	"\ttemporary\x18\a \x01(\bR\ttemporary\"\xb4\x01\n" +
+	"\ttemporary\x18\a \x01(\bR\ttemporary\"\xdb\x01\n" +
 	"\aCatalog\x12$\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x10.vdb.CatalogKindR\x04kind\x12*\n" +
 	"\x05table\x18\x02 \x01(\v2\x14.vdb.TableDefinitionR\x05table\x12\x19\n" +
 	"\btable_id\x18\x03 \x01(\rR\atableId\x12!\n" +
 	"\fnew_database\x18\x04 \x01(\tR\vnewDatabase\x12\x19\n" +
-	"\bnew_name\x18\x05 \x01(\tR\anewName\"h\n" +
+	"\bnew_name\x18\x05 \x01(\tR\anewName\x12%\n" +
+	"\x0ewhole_database\x18\x06 \x01(\bR\rwholeDatabase\"h\n" +
 	"\fCatalogReply\x12\x14\n" +
 	"\x05table\x18\x01 \x01(\rR\x05table\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x04R\aversion\x12(\n" +

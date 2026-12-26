@@ -43,7 +43,7 @@ func (h *Handler) toDef(t *protocol.TableDefinition) core.TableDef {
 		def := core.IndexDef{ID: core.IndexID(i), Name: ix.Name, Primary: ix.Primary, Unique: ix.Unique || ix.Primary,
 			OrderProven: true, EqualityProven: true}
 		notNull := true
-		var parts mysqldef.Index
+		parts := mysqldef.Index{Engine: ix.Engine}
 		for k, c := range ix.Columns {
 			def.Columns = append(def.Columns, uint16(c))
 			if k < len(ix.PartLens) {
@@ -200,7 +200,11 @@ func (c *conn) catalog(m *protocol.Catalog) (proto.Message, error) {
 			return &protocol.CatalogReply{Table: uint32(id)}, nil
 		}
 		if d, ok := cat.Table(id); ok {
-			if err := c.beforeDDL(statements.Drop, &d, nil); err != nil {
+			change := statements.DDL{Kind: statements.Drop, Old: &d}
+			if m.WholeDatabase && m.Table != nil {
+				change.WholeDatabase = m.Table.Database
+			}
+			if err := c.ask(change); err != nil {
 				return nil, err
 			}
 		}
@@ -218,6 +222,13 @@ func (c *conn) catalog(m *protocol.Catalog) (proto.Message, error) {
 				id = d.ID
 			}
 		}
+		if id == 0 && c.refusedRename == m.NewDatabase+"."+m.NewName {
+			// The server undoes a rename storage refused with a rename back.
+			c.refusedRename = ""
+			if d, ok := cat.TableByName(mysqldef.NS(m.NewDatabase), m.NewName); ok {
+				return &protocol.CatalogReply{Table: uint32(d.ID)}, nil
+			}
+		}
 		ch := core.CatalogChange{Kind: core.RenameTable, ID: id, NewNamespace: mysqldef.NS(m.NewDatabase), NewName: m.NewName}
 		if m.Table != nil {
 			cur, _ := cat.Table(id)
@@ -229,6 +240,7 @@ func (c *conn) catalog(m *protocol.Catalog) (proto.Message, error) {
 			next := d
 			next.Namespace, next.Name = ch.NewNamespace, ch.NewName
 			if err := c.beforeDDL(statements.Rename, &d, &next); err != nil {
+				c.refusedRename = mysqldef.DB(&d) + "." + d.Name
 				return nil, err
 			}
 		}
@@ -245,16 +257,25 @@ func (c *conn) catalog(m *protocol.Catalog) (proto.Message, error) {
 // beforeDDL asks the engine about a client's change; VDB's own changes on the
 // control connection are not asked about.
 func (c *conn) beforeDDL(kind statements.DDLKind, old, next *core.TableDef) error {
+	return c.ask(statements.DDL{Kind: kind, Old: old, New: next})
+}
+
+func (c *conn) ask(change statements.DDL) error {
 	if c.control || c.h.cfg.Statements == nil {
 		return nil
 	}
-	return c.h.cfg.Statements.BeforeDDL(statements.DDL{Kind: kind, Old: old, New: next, ForeignKeyChecks: c.fkChecks}, tables{c.h.api.Catalog()})
+	change.ForeignKeyChecks = c.fkChecks
+	return c.h.cfg.Statements.BeforeDDL(change, tables{c.h.api.Catalog()})
 }
 
 // tables is the catalog as the engine reads it.
 type tables struct{ cat core.Catalog }
 
 func (t tables) Table(id core.TableID) (core.TableDef, bool) { return t.cat.Table(id) }
+
+func (t tables) TableByName(ns []string, name string) (core.TableDef, bool) {
+	return t.cat.TableByName(ns, name)
+}
 
 func (t tables) Referencing(d *core.TableDef) []statements.Reference {
 	return fk.Referencing(t.cat.Tables(), d)
