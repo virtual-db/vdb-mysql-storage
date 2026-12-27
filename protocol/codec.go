@@ -62,6 +62,7 @@ const (
 	CodeSource          = 10
 	CodeKilled          = 11
 	CodeInternal        = 12
+	CodeRecordChanged   = 13   // vdb-mariadb only
 	CodeProtocol        = 1000 // unknown op, malformed body
 	CodeVersion         = 1001 // protocol version refused
 	CodeUnavailable     = 1002 // vdb-mysql cannot serve the request

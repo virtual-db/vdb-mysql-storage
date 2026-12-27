@@ -47,6 +47,20 @@ type Config struct {
 	ConnectionEnded  func(conn uint64)
 	// Statements is the engine's answers about DDL and lookups.
 	Statements statements.Statements
+	// Rules are the server's own locking-read rules.
+	Rules LockRules
+}
+
+// LockRules is where MariaDB's InnoDB differs from MySQL's. The zero value is
+// MySQL's.
+type LockRules struct {
+	// SnapshotIsolation: at REPEATABLE READ and SERIALIZABLE, with a read view
+	// open and innodb_snapshot_isolation on, a locking read of a row committed
+	// after the view fails ("Record has changed since last read").
+	SnapshotIsolation bool
+	// KeepSecondaryLocks: READ COMMITTED does not unlock an unmatched row read
+	// through a secondary index.
+	KeepSecondaryLocks bool
 }
 
 // SessionStats are one session's counters for vdb.sessions.
@@ -206,6 +220,9 @@ type conn struct {
 	since         time.Time
 	ctx           core.StmtContext
 	iso           innodb.Isolation
+	snapshotOn    bool   // innodb_snapshot_isolation, when the server has it
+	viewTx        uint64 // the transaction with an open read view
+	lastTx        uint64 // the transaction of the last statement
 	fkChecks      bool
 	stmtMark      lock.Mark
 	lockWait      time.Duration // the statement's innodb_lock_wait_timeout
@@ -336,6 +353,13 @@ func (c *conn) handle(op protocol.Op, body []byte) (any, error) {
 		if err := s.StmtBegin(c.ctx); err != nil {
 			return nil, err
 		}
+		c.snapshotOn = c.ctx.Eval["innodb_snapshot_isolation"] == "1"
+		// With snapshot isolation, InnoDB opens a SERIALIZABLE transaction's
+		// read view as its first statement starts, whatever that reads.
+		if c.iso.Serializable() && s.TxID() != c.lastTx {
+			c.viewTx = s.TxID()
+		}
+		c.lastTx = s.TxID()
 		c.stmtMark = c.h.locks.Mark(s.TxID())
 		// Tell vdb.so whether this statement's Unlocks would release
 		// anything, so it sends none when they would not (one round trip
@@ -365,7 +389,9 @@ func (c *conn) handle(op protocol.Op, body []byte) (any, error) {
 			c.closeScans()
 			err = s.Rollback()
 		case protocol.OpSnapshot:
-			err = s.Snapshot()
+			if err = s.Snapshot(); err == nil {
+				c.viewTx = s.TxID()
+			}
 		}
 		return &protocol.Empty{}, err
 	case protocol.OpSavepoint, protocol.OpRollbackTo, protocol.OpRelease:
@@ -447,6 +473,9 @@ func (c *conn) handle(op protocol.Op, body []byte) (any, error) {
 			return nil, err
 		}
 		n, declined, err := s.Count(core.TableID(m.Table))
+		if err == nil && !declined {
+			c.openReadView(s)
+		}
 		return &protocol.CountReply{Count: n, Declined: declined}, err
 	case protocol.OpStats:
 		m, err := decode[protocol.Stats](body)
@@ -664,6 +693,9 @@ func (c *conn) scanOpen(m *protocol.ScanOpen) (*framed, error) {
 	lock := c.iso.ReadLock(m.Facts)
 	req := core.ScanRequest{Table: core.TableID(m.Table), Index: core.IndexID(m.Index), Ordered: m.Kind != protocol.ScanKind_SCAN_UNORDERED,
 		Columns: toCols(m.Columns), Pushed: m.Pushed, Locks: c.readLocks(s, lock, core.TableID(m.Table), core.IndexID(m.Index), toCols(m.Columns), c.iso.Gaps())}
+	if c.seesEveryRow(req.Locks, req.Table, req.Index) {
+		req.Pushed = ""
+	}
 	if m.Backward {
 		req.Dir = core.Backward
 	}

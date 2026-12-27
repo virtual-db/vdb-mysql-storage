@@ -76,7 +76,13 @@ type Dialect interface {
 	// PushdownConditions are the operators and functions a Source of that
 	// version may evaluate beyond the comparisons.
 	PushdownConditions(sourceVersion string) (operators, functions []string)
+	// LockRules are the server's InnoDB rules for locking reads where the
+	// servers differ. The zero value is MySQL's.
+	LockRules() LockRules
 }
+
+// LockRules is where MariaDB's InnoDB differs from MySQL's.
+type LockRules = engine.LockRules
 
 // Storage serves rows. Build with New, then Connect.
 type Storage struct {
@@ -144,7 +150,7 @@ func (s *Storage) Connect(ctx context.Context) error {
 	})
 	s.handler = engine.New(s.host, s.locks, s.stats, s.proven, engine.Config{BatchRows: c.BatchRows, BatchBytes: c.BatchBytes,
 		InsertBatch: s.cfg.InsertBatch, WriteBatch: s.cfg.WriteBatch, AutoIncrementGap: s.cfg.AutoIncrementGap,
-		StatementStarted: s.src.StatementStarted, ConnectionEnded: s.src.ConnectionEnded, ForeignKeyAction: s.dialect.ForeignKeyAction, Statements: s.dialect})
+		StatementStarted: s.src.StatementStarted, ConnectionEnded: s.src.ConnectionEnded, ForeignKeyAction: s.dialect.ForeignKeyAction, Statements: s.dialect, Rules: s.dialect.LockRules()})
 	return nil
 }
 

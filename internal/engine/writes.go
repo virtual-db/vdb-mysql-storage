@@ -50,6 +50,7 @@ func (c *conn) lockNew(s core.Session, r lock.Resource, mode lock.Mode) (bool, e
 func (c *conn) readLocks(s core.Session, m protocol.LockMode, t core.TableID, idx core.IndexID, cols core.ColumnSet, inInterval bool) *core.ReadLocks {
 	mode, ok := innodb.Record(m)
 	if !ok {
+		c.openReadView(s)
 		return nil
 	}
 	rowMode := mode
@@ -62,12 +63,20 @@ func (c *conn) readLocks(s core.Session, m protocol.LockMode, t core.TableID, id
 			if err != nil {
 				return err
 			}
-			c.noteLock(key, m, created && rowMode == mode)
+			// MariaDB unlocks an unmatched row only when the read went
+			// through the clustered index (row_unlock_for_mysql).
+			keeps := c.h.cfg.Rules.KeepSecondaryLocks && c.secondary(t, idx)
+			c.noteLock(key, m, created && rowMode == mode && !keeps)
 			return nil
 		},
 		Probe: func(t core.TableID, row core.Row, cols core.ColumnSet) error {
 			return c.probeEntries(s, t, row, cols, mode, only(idx))
 		},
+	}
+	if c.snapshotChecked(s) {
+		rl.Changed = func(t core.TableID) error {
+			return &core.Error{Code: core.ErrRecordChanged, Table: t, Msg: "Record has changed since last read"}
+		}
 	}
 	if c.iso.Gaps() {
 		rl.Missing = func(t core.TableID, idx core.IndexID, img core.KeyImage) error {
@@ -75,6 +84,43 @@ func (c *conn) readLocks(s core.Session, m protocol.LockMode, t core.TableID, id
 		}
 	}
 	return rl
+}
+
+// secondary reports whether idx is a secondary index of table t.
+func (c *conn) secondary(t core.TableID, idx core.IndexID) bool {
+	d, ok := c.h.api.Catalog().Table(t)
+	if !ok || d.Index(idx) == nil {
+		return false
+	}
+	return d.Identity == core.WholeRow || idx != d.Identity
+}
+
+// seesEveryRow reports whether a locking read must lock the rows its WHERE
+// rejects too, so the Source must not filter them out: MariaDB checks each
+// against the snapshot, and at READ COMMITTED keeps the lock on each one read
+// through a secondary index.
+func (c *conn) seesEveryRow(rl *core.ReadLocks, t core.TableID, idx core.IndexID) bool {
+	if rl == nil {
+		return false
+	}
+	return rl.Changed != nil ||
+		c.h.cfg.Rules.KeepSecondaryLocks && c.iso.ReleasesUnmatched() && c.secondary(t, idx)
+}
+
+// openReadView notes that the transaction has made a consistent read, which
+// is when InnoDB opens the read view it keeps at REPEATABLE READ and
+// SERIALIZABLE.
+func (c *conn) openReadView(s core.Session) {
+	if c.iso.Gaps() {
+		c.viewTx = s.TxID()
+	}
+}
+
+// snapshotChecked reports whether a locking read must refuse a row changed
+// after the read view was opened (MariaDB's innodb_snapshot_isolation).
+func (c *conn) snapshotChecked(s core.Session) bool {
+	return c.h.cfg.Rules.SnapshotIsolation && c.snapshotOn && c.iso.Gaps() &&
+		c.viewTx != 0 && c.viewTx == s.TxID()
 }
 
 // locksRecord reports whether InnoDB locks the clustered record of each row a

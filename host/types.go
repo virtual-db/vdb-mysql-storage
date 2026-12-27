@@ -104,6 +104,7 @@ const (
 	ErrDeltaFull         = types.ErrDeltaFull
 	ErrDuplicateKey      = types.ErrDuplicateKey
 	ErrInternal          = types.ErrInternal
+	ErrRecordChanged     = types.ErrRecordChanged
 	ErrKilled            = types.ErrKilled
 	ErrLockMemory        = types.ErrLockMemory
 	ErrLockWaitTimeout   = types.ErrLockWaitTimeout

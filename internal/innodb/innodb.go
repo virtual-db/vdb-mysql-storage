@@ -176,6 +176,9 @@ func (i Isolation) Gaps() bool {
 	return i.Level == protocol.Isolation_REPEATABLE_READ || i.Level == protocol.Isolation_SERIALIZABLE
 }
 
+// Serializable reports the SERIALIZABLE level.
+func (i Isolation) Serializable() bool { return i.Level == protocol.Isolation_SERIALIZABLE }
+
 // ReleasesUnmatched reports whether handler::unlock_row releases the lock of a
 // row a locking read returned and the WHERE rejected: at READ COMMITTED and
 // READ UNCOMMITTED only. At REPEATABLE READ and SERIALIZABLE InnoDB keeps it
