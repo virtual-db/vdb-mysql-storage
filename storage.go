@@ -119,7 +119,7 @@ func New(cfg Settings, h host.DriverAPI, d Dialect) (*Storage, error) {
 // Connect sets up TLS to the Source and the service-account pools.
 func (s *Storage) Connect(ctx context.Context) error {
 	c := s.cfg.Source
-	tlsCfg, err := sourcetls.Register(c.Host, c.CADir, c.TLSFingerprint)
+	tlsCfg, err := sourcetls.Register(c.Host, c.SSLCA)
 	if err != nil {
 		return err
 	}
@@ -200,8 +200,12 @@ func (r Source) Query(ctx context.Context, sql string) ([][]host.Value, error) {
 // Version is the Source server's version.
 func (r Source) Version() string { return r.s.src.Version() }
 
-// TLS is the verified TLS configuration to the Source.
+// TLS is the TLS configuration to the Source.
 func (r Source) TLS() *tls.Config { return r.s.tlsCfg }
+
+// TLSRequired reports whether a Source without TLS is refused: it is when a CA
+// file is set.
+func (r Source) TLSRequired() bool { return r.s.cfg.Source.SSLCA != "" }
 
 // Addr is the Source's host:port.
 func (r Source) Addr() string {

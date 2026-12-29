@@ -6,13 +6,12 @@ import "time"
 
 // Source holds the Source connection settings.
 type Source struct {
-	Host           string
-	Port           int
-	User           string
-	Password       string
-	Databases      []string
-	TLSFingerprint string
-	CADir          string
+	Host      string
+	Port      int
+	User      string
+	Password  string
+	Databases []string
+	SSLCA     string // VDB_SOURCE_SSL_CA: PEM file; empty checks no certificate
 
 	MaxConnections int
 	ConnectWait    time.Duration
