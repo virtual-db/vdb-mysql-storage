@@ -6,6 +6,7 @@ package source
 
 import (
 	"context"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -101,6 +102,7 @@ func (a *Adapter) DSN() string {
 	c.Net = "tcp"
 	c.Addr = a.cfg.Host + ":" + strconv.Itoa(a.cfg.Port)
 	c.TLSConfig = sourcetls.Name
+	c.AllowFallbackToPlaintext = a.cfg.SSLCA == ""
 	c.AllowNativePasswords = true
 	c.InterpolateParams = false
 	c.ParseTime = false
@@ -144,8 +146,8 @@ func (a *Adapter) Connect(ctx context.Context) error {
 			a.version = v
 			break
 		}
-		var ut *sourcetls.ErrUntrusted
-		if errors.As(err, &ut) || time.Now().After(deadline) {
+		var ce x509.UnknownAuthorityError
+		if errors.As(err, &ce) || time.Now().After(deadline) {
 			return fmt.Errorf("source.connect: %w", err)
 		}
 		time.Sleep(500 * time.Millisecond)
