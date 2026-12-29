@@ -19,7 +19,7 @@ const NULL = vdbschema.NULL
 func Time(t time.Time) string { return vdbschema.Time(t) }
 
 // SchemaTables returns the CREATE TABLE statements of the vdb schema.
-func SchemaTables() []string { return vdbschema.Tables() }
+func SchemaTables(engine string) []string { return vdbschema.Tables(engine) }
 
 // Rows produces a vdb table's full rows for a reader.
 type Rows = vdbschema.Rows

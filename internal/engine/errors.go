@@ -17,6 +17,7 @@ var codes = map[core.ErrorCode]uint32{
 	core.ErrDuplicateKey:    protocol.CodeDuplicateKey,
 	core.ErrLockWaitTimeout: protocol.CodeLockWaitTimeout,
 	core.ErrDeadlock:        protocol.CodeDeadlock,
+	core.ErrRecordChanged:   protocol.CodeRecordChanged,
 	core.ErrDeltaFull:       protocol.CodeDeltaFull,
 	core.ErrLockMemory:      protocol.CodeLockMemory,
 	core.ErrRefused:         protocol.CodeRefused,

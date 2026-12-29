@@ -27,6 +27,15 @@ type Record struct {
 	Error    string        `json:"error,omitempty"`
 }
 
+// MarshalJSON writes the duration in microseconds, as its key says.
+func (r Record) MarshalJSON() ([]byte, error) {
+	type plain Record
+	return json.Marshal(struct {
+		plain
+		Duration int64 `json:"duration_us"`
+	}{plain(r), r.Duration.Microseconds()})
+}
+
 // Log is the request log. Safe for concurrent use.
 type Log struct {
 	mu      sync.Mutex
@@ -41,6 +50,26 @@ type Log struct {
 	BytesN  atomic.Int64
 	Errors  atomic.Int64
 	TotalUs atomic.Int64
+}
+
+// EventPayload is the record as the vdb.source.requested event carries it: the
+// fields of core's SourceRequestedPayload, the table as "database.table" and the
+// duration in microseconds.
+func (r Record) EventPayload() map[string]any {
+	table := r.Table
+	if r.Schema != "" && table != "" {
+		table = r.Schema + "." + table
+	}
+	return map[string]any{
+		"ConnectionID": r.ConnID,
+		"Digest":       r.Digest,
+		"Shape":        r.Shape,
+		"Table":        table,
+		"DurationUs":   r.Duration.Microseconds(),
+		"Rows":         r.Rows,
+		"Bytes":        r.Bytes,
+		"Error":        r.Error,
+	}
 }
 
 // NewLog returns a log of size records, writing to path when set. The ring

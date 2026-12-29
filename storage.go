@@ -76,7 +76,13 @@ type Dialect interface {
 	// PushdownConditions are the operators and functions a Source of that
 	// version may evaluate beyond the comparisons.
 	PushdownConditions(sourceVersion string) (operators, functions []string)
+	// LockRules are the server's InnoDB rules for locking reads where the
+	// servers differ. The zero value is MySQL's.
+	LockRules() LockRules
 }
+
+// LockRules is where MariaDB's InnoDB differs from MySQL's.
+type LockRules = engine.LockRules
 
 // Storage serves rows. Build with New, then Connect.
 type Storage struct {
@@ -113,7 +119,7 @@ func New(cfg Settings, h host.DriverAPI, d Dialect) (*Storage, error) {
 // Connect sets up TLS to the Source and the service-account pools.
 func (s *Storage) Connect(ctx context.Context) error {
 	c := s.cfg.Source
-	tlsCfg, err := sourcetls.Register(c.Host, c.CADir, c.TLSFingerprint)
+	tlsCfg, err := sourcetls.Register(c.Host, c.SSLCA)
 	if err != nil {
 		return err
 	}
@@ -144,7 +150,7 @@ func (s *Storage) Connect(ctx context.Context) error {
 	})
 	s.handler = engine.New(s.host, s.locks, s.stats, s.proven, engine.Config{BatchRows: c.BatchRows, BatchBytes: c.BatchBytes,
 		InsertBatch: s.cfg.InsertBatch, WriteBatch: s.cfg.WriteBatch, AutoIncrementGap: s.cfg.AutoIncrementGap,
-		StatementStarted: s.src.StatementStarted, ConnectionEnded: s.src.ConnectionEnded, ForeignKeyAction: s.dialect.ForeignKeyAction, Statements: s.dialect})
+		StatementStarted: s.src.StatementStarted, ConnectionEnded: s.src.ConnectionEnded, ForeignKeyAction: s.dialect.ForeignKeyAction, Statements: s.dialect, Rules: s.dialect.LockRules()})
 	return nil
 }
 
@@ -194,8 +200,12 @@ func (r Source) Query(ctx context.Context, sql string) ([][]host.Value, error) {
 // Version is the Source server's version.
 func (r Source) Version() string { return r.s.src.Version() }
 
-// TLS is the verified TLS configuration to the Source.
+// TLS is the TLS configuration to the Source.
 func (r Source) TLS() *tls.Config { return r.s.tlsCfg }
+
+// TLSRequired reports whether a Source without TLS is refused: it is when a CA
+// file is set.
+func (r Source) TLSRequired() bool { return r.s.cfg.Source.SSLCA != "" }
 
 // Addr is the Source's host:port.
 func (r Source) Addr() string {

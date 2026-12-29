@@ -26,6 +26,9 @@ type DDL struct {
 	Kind             DDLKind
 	Old, New         *host.TableDef
 	ForeignKeyChecks bool // the session's foreign_key_checks
+	// WholeDatabase names the database a Drop is part of dropping; "" when
+	// only the table is dropped.
+	WholeDatabase string
 }
 
 // Reference is a foreign key that points at a table.
@@ -37,6 +40,7 @@ type Reference struct {
 // Tables reads the catalog of record.
 type Tables interface {
 	Table(id host.TableID) (host.TableDef, bool)
+	TableByName(namespace []string, name string) (host.TableDef, bool)
 	Referencing(t *host.TableDef) []Reference
 }
 
@@ -57,4 +61,7 @@ type Statements interface {
 	BeforeDDL(change DDL, tables Tables) error
 	// Lookup says how to read an index, given the lock the statement wants.
 	Lookup(t *host.TableDef, index host.IndexID, lock protocol.LockMode) Lookup
+	// TableData is what the database's plug-in is told about a table when it
+	// opens it, besides what storage tells it; nil: nothing.
+	TableData(t *host.TableDef) []byte
 }

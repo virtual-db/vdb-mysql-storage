@@ -47,6 +47,20 @@ type Config struct {
 	ConnectionEnded  func(conn uint64)
 	// Statements is the engine's answers about DDL and lookups.
 	Statements statements.Statements
+	// Rules are the server's own locking-read rules.
+	Rules LockRules
+}
+
+// LockRules is where MariaDB's InnoDB differs from MySQL's. The zero value is
+// MySQL's.
+type LockRules struct {
+	// SnapshotIsolation: at REPEATABLE READ and SERIALIZABLE, with a read view
+	// open and innodb_snapshot_isolation on, a locking read of a row committed
+	// after the view fails ("Record has changed since last read").
+	SnapshotIsolation bool
+	// KeepSecondaryLocks: READ COMMITTED does not unlock an unmatched row read
+	// through a secondary index.
+	KeepSecondaryLocks bool
 }
 
 // SessionStats are one session's counters for vdb.sessions.
@@ -189,25 +203,30 @@ func (e *protoErr) Error() string { return e.msg }
 
 // conn is one data connection.
 type conn struct {
-	h        *Handler
-	pc       *protocol.Conn
-	id       uint64
-	account  string
-	control  bool
-	sess     core.Session
-	scans    map[uint32]*scan
-	nextID   uint32
-	seen     map[core.TableID]uint64
-	lookups  map[string]*lookupState // open lookup cursors by continuation
-	lookupN  uint64
-	noBKA    atomic.Int64
-	since    time.Time
-	ctx      core.StmtContext
-	iso      innodb.Isolation
-	fkChecks bool
-	stmtMark lock.Mark
-	lockWait time.Duration // the statement's innodb_lock_wait_timeout
-	waited   bool
+	h       *Handler
+	pc      *protocol.Conn
+	id      uint64
+	account string
+	control bool
+	sess    core.Session
+	scans   map[uint32]*scan
+	nextID  uint32
+	seen    map[core.TableID]uint64
+	// refusedRename is "database.table" of the last rename BeforeDDL refused.
+	refusedRename string
+	lookups       map[string]*lookupState // open lookup cursors by continuation
+	lookupN       uint64
+	noBKA         atomic.Int64
+	since         time.Time
+	ctx           core.StmtContext
+	iso           innodb.Isolation
+	snapshotOn    bool   // innodb_snapshot_isolation, when the server has it
+	viewTx        uint64 // the transaction with an open read view
+	lastTx        uint64 // the transaction of the last statement
+	fkChecks      bool
+	stmtMark      lock.Mark
+	lockWait      time.Duration // the statement's innodb_lock_wait_timeout
+	waited        bool
 	// newLocks holds, for the current request, the rows whose record lock a
 	// locking read newly created, by lock key, with the read's mode; the
 	// replies mark those refs (RowRef.new_lock) so vdb.so sends Unlock only
@@ -334,6 +353,13 @@ func (c *conn) handle(op protocol.Op, body []byte) (any, error) {
 		if err := s.StmtBegin(c.ctx); err != nil {
 			return nil, err
 		}
+		c.snapshotOn = c.ctx.Eval["innodb_snapshot_isolation"] == "1"
+		// With snapshot isolation, InnoDB opens a SERIALIZABLE transaction's
+		// read view as its first statement starts, whatever that reads.
+		if c.iso.Serializable() && s.TxID() != c.lastTx {
+			c.viewTx = s.TxID()
+		}
+		c.lastTx = s.TxID()
 		c.stmtMark = c.h.locks.Mark(s.TxID())
 		// Tell vdb.so whether this statement's Unlocks would release
 		// anything, so it sends none when they would not (one round trip
@@ -363,7 +389,9 @@ func (c *conn) handle(op protocol.Op, body []byte) (any, error) {
 			c.closeScans()
 			err = s.Rollback()
 		case protocol.OpSnapshot:
-			err = s.Snapshot()
+			if err = s.Snapshot(); err == nil {
+				c.viewTx = s.TxID()
+			}
 		}
 		return &protocol.Empty{}, err
 	case protocol.OpSavepoint, protocol.OpRollbackTo, protocol.OpRelease:
@@ -445,6 +473,9 @@ func (c *conn) handle(op protocol.Op, body []byte) (any, error) {
 			return nil, err
 		}
 		n, declined, err := s.Count(core.TableID(m.Table))
+		if err == nil && !declined {
+			c.openReadView(s)
+		}
 		return &protocol.CountReply{Count: n, Declined: declined}, err
 	case protocol.OpStats:
 		m, err := decode[protocol.Stats](body)
@@ -594,14 +625,19 @@ func (c *conn) closeScans() {
 }
 
 func (c *conn) tableOpen(m *protocol.TableOpen) (proto.Message, error) {
-	d, ok := c.h.api.Catalog().TableByName(mysqldef.NS(m.Database), m.Table)
+	// The session's view: CREATE TABLE ... SELECT opens its own new table.
+	s, err := c.session()
+	if err != nil {
+		return nil, err
+	}
+	d, ok := s.TableByName(mysqldef.NS(m.Database), m.Table)
 	if !ok {
 		return nil, &core.Error{Code: core.ErrRefused, Msg: "table " + m.Database + "." + m.Table + " is not in VDB's catalog of record"}
 	}
 	rep := &protocol.TableOpenReply{Table: uint32(d.ID), Version: d.Version, Kind: kindOf(d.Kind),
 		ShadowCheck: d.Kind == core.Mirrored, Identity: uint32(d.Identity)}
 	for _, ix := range d.Indexes {
-		rep.Indexes = append(rep.Indexes, &protocol.IndexFlags{Id: uint32(ix.ID), Name: ix.Name, Ordered: ix.OrderProven, EqualityProven: ix.EqualityProven})
+		rep.Indexes = append(rep.Indexes, &protocol.IndexFlags{Id: uint32(ix.ID), Name: ix.Name, Ordered: ix.OrderProven, EqualityProven: ix.EqualityProven, Engine: mysqldef.Idx(&ix).Engine})
 	}
 	for _, col := range d.Columns {
 		rep.Fetch = append(rep.Fetch, fetchOf(col.Fetch))
@@ -609,6 +645,9 @@ func (c *conn) tableOpen(m *protocol.TableOpen) (proto.Message, error) {
 	if c.h.cfg.WriteBatch > 0 {
 		rep.BatchRows = uint32(c.h.cfg.WriteBatch)
 		rep.BatchUpdate, rep.BatchDelete = c.batchable(&d)
+	}
+	if c.h.cfg.Statements != nil {
+		rep.Engine = c.h.cfg.Statements.TableData(&d)
 	}
 	c.seen[d.ID] = d.Version
 	return rep, nil
@@ -654,6 +693,9 @@ func (c *conn) scanOpen(m *protocol.ScanOpen) (*framed, error) {
 	lock := c.iso.ReadLock(m.Facts)
 	req := core.ScanRequest{Table: core.TableID(m.Table), Index: core.IndexID(m.Index), Ordered: m.Kind != protocol.ScanKind_SCAN_UNORDERED,
 		Columns: toCols(m.Columns), Pushed: m.Pushed, Locks: c.readLocks(s, lock, core.TableID(m.Table), core.IndexID(m.Index), toCols(m.Columns), c.iso.Gaps())}
+	if c.seesEveryRow(req.Locks, req.Table, req.Index) {
+		req.Pushed = ""
+	}
 	if m.Backward {
 		req.Dir = core.Backward
 	}

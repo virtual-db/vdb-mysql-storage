@@ -28,6 +28,7 @@ type Column struct {
 // Index is an index's MySQL part.
 type Index struct {
 	PartLens []uint32 `json:"parts,omitempty"` // sort-image length of each key part
+	Engine   []byte   `json:"eng,omitempty"`   // as the plug-in sent it; never read by storage
 }
 
 // FKAction is a foreign-key referential action.
